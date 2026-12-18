@@ -1,0 +1,5 @@
+# dsh-sandbox-gate profile patch：只插入插件自身。
+# 不替换既有权限表，不更改默认权限；手动配置见 README。
+- insert:
+    - id: sandbox-gate
+      name: dsh-sandbox-gate

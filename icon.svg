@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Sandbox Gate">
+  <path d="M32 5 54 13v17c0 14-9.6 24.3-22 29-12.4-4.7-22-15-22-29V13L32 5Z" fill="#247bbf"/>
+  <path d="M32 12 47 17.6v12.2c0 10.1-6.4 17.9-15 21.9-8.6-4-15-11.8-15-21.9V17.6L32 12Z" fill="#f3f8ff"/>
+  <path d="M23.5 32.5 29 38l11.5-12" fill="none" stroke="#247bbf" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
