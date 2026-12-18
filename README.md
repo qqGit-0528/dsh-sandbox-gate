@@ -174,9 +174,9 @@ DSH 升级、插件更新都不会覆盖。文件里只写判断规则；JSON �
 
 ## 安装与启用
 
-适用于 DSH Web。已在 Linux / WSL 的 DSH 0.3.0-rc.2 验证宿主行为；未验证原生 Windows 路径匹配。
+适用于 DSH Web。已在 Linux / WSL 的 DSH 0.3.0-rc.2 验证宿主行为；Windows 路径匹配通过了 Node.js 的 win32 路径测试，尚未在原生 Windows 宿主实测。
 
-从 npm 安装已发布的正式版（下述自动补档功能从 0.8.1-alpha.1 开始提供）：
+从 npm 安装最新正式版（0.8.1 起自动提供门禁档位）：
 
 ```sh
 dsh plugin --profile web add dsh-sandbox-gate@latest
