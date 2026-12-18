@@ -1,5 +1,5 @@
 # dsh-sandbox-gate profile patch：只插入插件自身。
-# 不替换既有权限表，不更改默认权限；手动配置见 README。
+# 门禁加载后在运行时补充缺失的权限档，不替换权限表或更改默认权限。
 - insert:
     - id: sandbox-gate
       name: dsh-sandbox-gate

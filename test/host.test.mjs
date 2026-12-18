@@ -7,7 +7,7 @@ import test from "node:test";
 
 const install = process.env.DSH_INSTALL_DIR;
 
-test("委派档位、权限投影和真实文件工具", { skip: !install && "需要 DSH_INSTALL_DIR" }, async t => {
+test("门禁预设装卸、委派档位、权限投影和真实文件工具", { skip: !install && "需要 DSH_INSTALL_DIR" }, async t => {
   // This must not sit in /tmp: native workspace-write explicitly grants it.
   const base = await realpath(dirname(fileURLToPath(import.meta.url)));
   const root = await mkdtemp(join(base, ".sandbox-gate-test-"));
@@ -71,15 +71,13 @@ test("委派档位、权限投影和真实文件工具", { skip: !install && "�
     return reply;
   }
   await mount("dsh-permission-presets", {
-    defaultPreset: "sandbox-open",
+    defaultPreset: "workspace-write",
     presets: {
-      "sandbox-open": { sandbox: "danger-full-access", approval: "ask" },
       "danger-full-access": { sandbox: "danger-full-access", approval: "never" },
       "read-only": { sandbox: "read-only", approval: "ask" },
       "workspace-write": { sandbox: "workspace-write", approval: "never" },
     },
   });
-  await ctx.plugin(await import("../lib/index.js"));
   const { childSessionMeta, captureDelegatedPolicyOverrides, appendDelegatedPolicyOverrides } = await load("dsh-subagent");
 
   async function create(meta = {}, setup = () => {}, source = "startup", seedOptions = {}) {
@@ -111,7 +109,21 @@ test("委派档位、权限投影和真实文件工具", { skip: !install && "�
   const get = (agent, file_path) => run(agent, "read", { file_path });
   const text = result => result.content.map(block => block.text).join("\n");
 
+  const before = ctx.permissionPresets.catalog();
+  assert.ok(!before.options.some(option => option.value === "sandbox-open"));
+  const existing = await create();
+  ctx.permissionPresets.set(existing.session, "read-only");
+  const gate = await ctx.plugin(await import("../lib/index.js"));
+  const loaded = ctx.permissionPresets.catalog();
+  assert.equal(loaded.defaultPreset, "workspace-write");
+  assert.deepEqual(loaded.options.filter(option => option.value !== "sandbox-open"), before.options);
+  assert.equal(loaded.options.filter(option => option.value === "sandbox-open").length, 1);
+  assert.equal(ctx.permissionPresets.current(existing.session), "read-only");
   const parent = await create();
+  assert.equal(ctx.permissionPresets.current(parent.session), "workspace-write");
+  assert.equal(ctx.sandboxPolicy.resolve({ session: parent.session }).mode, "workspace-write");
+  assert.equal(ctx.permissionPresets.setPreset({ sessionId: parent.id, preset: "sandbox-open" }).currentValue, "sandbox-open");
+  assert.equal(ctx.sandboxPolicy.resolve({ session: parent.session }).mode, "danger-full-access");
   const child = await makeChild(parent);
   assert.equal(ctx.permissionPresets.current(parent.session), "sandbox-open");
   assert.equal(ctx.permissionPresets.current(child.session), "workspace-write");
@@ -129,7 +141,9 @@ test("委派档位、权限投影和真实文件工具", { skip: !install && "�
   assert.deepEqual((await history()).map(r => [r.tool, r.decision, r.result]), [['write', '放行', '工具成功']]);
   assert.ok((await get(parent, 'absent.txt')).isError);
   assert.equal((await history())[0].result, '调用失败');
-  assert.ok((await get(parent, join(blocked, 'sample.txt'))).isError);
+  const denied = await get(parent, join(blocked, 'sample.txt'));
+  assert.ok(denied.isError);
+  assert.match(text(denied), /禁访区域/);
   assert.equal((await history())[0].result, '未执行');
   assert.equal(JSON.stringify(await history()).includes(root), false);
   const beforeFeedback = (await post()).revision;
@@ -264,4 +278,7 @@ test("委派档位、权限投影和真实文件工具", { skip: !install && "�
   assert.equal(await readFile(target, 'utf8'), 'ok');
   stop();
   parent.session.append([['turn/end', { turn: 1, reason: { kind: 'stop' } }]]);
+  await gate.dispose();
+  assert.deepEqual(ctx.permissionPresets.catalog(), before);
+  assert.equal(ctx.permissionPresets.current(existing.session), "read-only");
 });

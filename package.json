@@ -1,6 +1,6 @@
 {
   "name": "dsh-sandbox-gate",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "author": "Jay",
   "repository": { "type": "git", "url": "git+https://github.com/qqGit-0528/dsh-sandbox-gate.git" },
   "engines": { "node": ">=22.19.0", "dsh": ">=0.3.0-rc.2 <0.4.0-0" },
