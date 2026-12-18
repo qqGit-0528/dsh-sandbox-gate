@@ -243,7 +243,7 @@ test('正常工作区操作和版本查询无需预审', async () => {
   assert.deepEqual(normalizePolicies({ zone: "review", other: "allow" }), { zone: "review", other: "allow" });
   assert.equal(normalizePolicies({ zone: "review" }), undefined);
   assert.equal(normalizePolicies({ zone: "bad", other: "allow" }), undefined);
-  assert.deepEqual(DEFAULT_POLICIES, { zone: "review", other: "review" });
+  assert.deepEqual(DEFAULT_POLICIES, { zone: "read-only", other: "review" });
   assert.equal(stricterPolicy(["allow", "review", "read-only"]), "read-only");
   assert.equal(stricterPolicy(["allow", "review"]), "review");
   assert.equal(stricterPolicy(["allow"]), "allow");
