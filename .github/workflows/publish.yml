@@ -1,0 +1,71 @@
+name: Publish to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '正式版本号（与 package.json 一致，不带 v）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'qqGit-0528/dsh-sandbox-gate' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check package and stable version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          node <<'NODE'
+          const {name, version} = require('./package.json');
+          const stable = /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/;
+          if (name !== 'dsh-sandbox-gate' || !stable.test(version) || version !== process.env.REQUESTED_VERSION)
+            throw Error('Package or release version mismatch');
+          NODE
+      - run: node --test test/*.test.mjs
+      - run: npm pack --dry-run --ignore-scripts
+
+  publish:
+    needs: verify
+    if: github.repository == 'qqGit-0528/dsh-sandbox-gate' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Reject existing versions and latest downgrades
+        run: |
+          npm view dsh-sandbox-gate --json --registry=https://registry.npmjs.org | node -e '
+            const meta = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            const {version} = require("./package.json");
+            const latest = meta["dist-tags"].latest;
+            const parts = v => v.split(".").map(Number);
+            const diff = parts(version).map((x,i) => x - parts(latest)[i]).find(x => x !== 0);
+            if (meta.versions.includes(version) || !(diff > 0)) throw Error("Version must be new and above latest");
+          '
+      - run: npm publish --ignore-scripts --access public --tag latest --registry=https://registry.npmjs.org
