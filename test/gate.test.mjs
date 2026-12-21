@@ -98,6 +98,80 @@ test('未知目标至少预审，保留更严格区域策略', async () => {
   }
 });
 
+test('标准只跳过未知范围，保留禁访、只读和已知目标预审，老配置默认严格', async () => {
+  const standard = makeGate(GATE_PRESET, '{"decision":"deny"}', { ...POLICY_READ_ONLY, policies: { ...POLICY_READ_ONLY.policies, mode: 'standard' } });
+  assert.equal((await checkCommand(standard, 'python tools/check.py')).kind, 'allow');
+  assert.equal((await checkCommand(standard, 'python ~/vault/check.py')).kind, 'deny');
+  assert.equal((await checkCommand(standard, 'python tools/check.py > /mnt/d/out')).kind, 'deny');
+  assert.equal((await checkCommand(standard, 'python tools/check.py > /outside/result')).kind, 'ask');
+  assert.equal((await checkCommand(makeGate(GATE_PRESET, '{"decision":"deny"}', POLICY_READ_ONLY), 'python tools/check.py')).kind, 'ask');
+});
+
+test('严格归因只比较规则，不重复预审；已知目标本来就要审时不推荐切换', async () => {
+  for (const mode of ['strict','standard']) {
+    for (const output of ['', ' > /outside/result', ' > /mnt/d/out', ' > ~/vault/key']) {
+      for (const decision of ['allow','deny','error']) {
+        const gate = makeGate(GATE_PRESET, '', { ...POLICY_READ_ONLY, policies: { ...POLICY_READ_ONLY.policies, mode } });
+        let calls = 0;
+        gate.review = async () => { calls++; return { decision, reason: '测试理由' }; };
+        const result = await checkCommand(gate, 'python tools/check.py' + output);
+        const strictOnly = mode === 'strict' && !output;
+        const reviewed = strictOnly || output.includes('/outside/');
+        assert.equal(calls, Number(reviewed));
+        assert.equal(result.kind, reviewed ? decision === 'allow' ? 'allow' : 'ask' : output ? 'deny' : 'allow');
+        assert.equal(gate.history.rows()[0].strictOnly === true, strictOnly);
+        if (result.kind !== 'ask') continue;
+        assert.match(result.displayReason.zh.slice(0,100), /测试理由/);
+        assert.ok(result.displayReason.zh.includes(strictOnly ? '预审触发原因：写入范围不确定，严格模式要求额外预审。' : '预审触发原因：已识别的写入目标'));
+        assert.ok(result.displayReason.zh.includes(decision === 'error' ? '\n故障原因：测试理由' : '\n模型判断理由：测试理由'));
+        assert.ok(result.displayReason.en.includes(decision === 'error' ? '\nReview error: ' : '\nReviewer rationale: '));
+        assert.equal(result.displayReason.zh.includes('严格模式额外预审'), strictOnly);
+        assert.equal(result.displayReason.zh.includes('设置 → 沙箱门禁 → 写入策略 → 检查模式'), strictOnly);
+        assert.equal(result.displayReason.en.includes('Strict mode'), strictOnly);
+        assert.equal(result.reason.includes('strict mode'), strictOnly);
+      }
+    }
+  }
+});
+
+test('连续执行四个 Python 检查：入口只读，放行区域仍审核未知范围，答复前不是最终拒绝', async () => {
+  const gate = makeGate(GATE_PRESET, '', POLICY_ALLOW);
+  let payload;
+  gate.ctx.llm.stream = req => {
+    payload = JSON.parse(req.messages[0].content[0].text);
+    return makeStream('{"decision":"deny","reason":"缺少脚本行为信息"}');
+  };
+  const scripts = ['tools/a.py', 'tools/b.py', 'tools/c.py', 'tools/d.py'];
+  const result = await checkCommand(gate, scripts.map(p => `.venv/bin/python -B ${p}`).join(' && '));
+  assert.equal(result.kind, 'ask');
+  assert.match(result.reason, /\] pending:/);
+  assert.match(result.displayReason.zh, /等你确认.*写入范围未确定/);
+  assert.equal(gate.history.rows()[0].decision, '待确认');
+  assert.equal(payload.uncertainWrite, true);
+  assert.deepEqual(payload.writeTargets, []);
+  for (const p of scripts) assert.ok(payload.readTargets.some(r => r.path === `/workspace/demo/${p}`));
+});
+
+test('脚本入口和输出分别判断；禁访、重定向、参数和同名写入不能忽略', async () => {
+  const gate = makeGate(GATE_PRESET, '{"decision":"deny"}', POLICY_READ_ONLY);
+  assert.equal((await checkCommand(gate, 'python /mnt/d/check.py')).kind, 'ask');
+  for (const command of ['python ~/vault/check.py', 'python ./check.py > /mnt/d/result',
+    'python /mnt/d/check.py --output=/mnt/d/out', 'python /mnt/d/check.py /mnt/d/check.py',
+    'python -m check /mnt/d/output.py', `python -c 'pass' /mnt/d/output.py`]) {
+    assert.equal((await checkCommand(gate, command)).kind, 'deny', command);
+  }
+  const definite = await checkCommand(gate, 'echo hi > /outside/file');
+  assert.equal(definite.kind, 'ask');
+  assert.doesNotMatch(definite.displayReason.zh, /范围未确定/);
+});
+
+test('仅匹配旧版完整默认预审模板，自定义内容保留', () => {
+  const old = __test.DEFAULT_REVIEW_POLICY.replace(__test.NEW_REVIEW_FIRST_LINE, __test.PREVIOUS_REVIEW_FIRST_LINE);
+  assert.equal(__test.isPreviousDefault(old.replaceAll('\n', '\r\n') + '\r\n'), true);
+  assert.equal(__test.isPreviousDefault(old + '\n自定义规则'), false);
+  assert.equal(__test.isPreviousDefault(__test.DEFAULT_REVIEW_POLICY), false);
+});
+
 test('动态目标、标准输入、解释器和嵌套命令不会静默放行', async () => {
   const gate = makeGate(GATE_PRESET, '{"decision":"deny","reason":"范围不明"}');
   for (const command of [

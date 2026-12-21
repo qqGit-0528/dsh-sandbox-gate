@@ -139,11 +139,13 @@ test('同名调用乱序回报不串联；清空、过期和容量限制生效',
   assert.deepEqual(log.rows().map(r => r.result), ['待回报', '工具成功']);
   log.clear(); log.result(b, { isError: true });
   assert.deepEqual(log.rows(), []);
-  for (let n = 0; n < 201; n++) log.record(call(), info);
-  assert.equal(log.rows().length, 200);
+  for (let n = 0; n < 1001; n++) log.record(call(), info);
+  assert.equal(log.rows().length, 1000);
   const latest = log.rows()[0];
   log.feedback({ id: latest.id, version: 0, feedback: 'rule' });
-  t.mock.timers.tick(86400000);
+  t.mock.timers.tick(7 * 86400000 - 1);
+  assert.equal(log.rows()[0].feedback, 'rule');
+  t.mock.timers.tick(1);
   assert.throws(() => log.feedback({ id: latest.id, version: 1, feedback: 'correct' }), /过期/);
   assert.deepEqual(log.snapshot().insights.groups, []);
   assert.deepEqual(log.rows(), []);

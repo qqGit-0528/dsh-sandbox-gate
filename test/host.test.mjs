@@ -231,17 +231,73 @@ test("门禁预设装卸、委派档位、权限投影和真实文件工具", { 
   assert.equal(ctx.permissionPresets.current(parent.session), "sandbox-open");
 
   // No model route on this fixture: the real pre-execute pipeline must handle a fault, not silently run.
-  const config = { denyRegions: [blocked], zones: [], policies: { other: 'review-deny' } };
+  const primary = { name: '禁访区域一', paths: [blocked], primary: true, enabled: true };
+  const config = { groupApi: 1, denyZones: [primary], trustedZones: [], zones: [], policies: { other: 'review-deny' } };
+  const initialSettings = await post();
+  assert.equal(initialSettings.groupApi, 1);
+  assert.deepEqual(initialSettings.value.denyZones, [primary]);
+  assert.equal(initialSettings.value.zones[0].enabled, true);
+  assert.equal((await post({ ...config, groupApi: undefined })).ok, false);
+  assert.equal((await post({ ...config, denyRegions: [] })).ok, false);
+  assert.equal((await post({ ...config, denyZones: [] })).ok, false);
+  assert.equal((await post({ ...config, denyZones: [{...primary, enabled:false}] })).ok, false);
+  assert.equal((await post({ ...config, trustedZones: [{name:'误传', paths:[workspace]}] })).ok, false);
+  assert.deepEqual(initialSettings.value.trustedZones, []);
+  assert.ok(initialSettings.guide.checks.length > 0);
+  assert.deepEqual(initialSettings.guide.examples.map(x => [x.strict, x.standard]), [
+    ['read-only','read-only'], ['allow','allow'], ['deny','deny'], ['review','allow'],
+  ]);
+  assert.equal((await post()).value.policies.mode, 'strict');
+  assert.equal((await post({ ...config, policies: { other: 'review-deny', mode: 'invalid' } })).ok, false);
+  assert.equal((await post({ ...config, policies: { other: 'review-deny', mode: 'standard' } })).value.policies.mode, 'standard');
+  assert.equal((await post(config)).value.policies.mode, 'standard');
+  config.policies.mode = 'strict';
   const stale = (await post()).revision;
-  config.zones.push({ name: '工作区示例', paths: [workspace], policy: 'allow' });
+  config.zones.push({ name: '工作区示例', paths: [workspace], policy: 'allow', enabled: true });
   assert.equal((await post(config)).ok, true);
   assert.equal((await post({ ...config, revision: stale })).ok, false);
   assert.ok(!(await put(child, 'allowed-zone.txt')).isError);
-  config.zones.push({ name: '重叠', paths: [workspace], policy: 'read-only' });
+  config.zones.push({ name: '重叠', paths: [workspace], policy: 'read-only', enabled: true });
   assert.equal((await post(config)).ok, true);
   assert.match(text(await put(child, 'blocked-zone.txt')), /委派权限/);
   assert.equal((await post({ denyRegions: [], readOnlyRegions: [], policies: { zone: 'allow', other: 'allow' } })).ok, false);
   await assert.rejects(readFile(join(workspace, 'blocked-zone.txt')), { code: 'ENOENT' });
+  const beforeTrust = (await post()).revision;
+  const trustedZones = [{ name: '信任项目', paths: [workspace], enabled: true }];
+  assert.equal((await post({ ...config, trustedZones })).ok, true);
+  assert.deepEqual((await post()).value.trustedZones, trustedZones);
+  assert.equal((await post({ ...config, trustedZones: [], revision: beforeTrust })).ok, false);
+  assert.equal((await post({ ...config, trustedZones: undefined })).ok, false);
+  assert.ok(!(await put(parent, 'trusted.txt')).isError);
+  assert.ok((await put(parent, join(blocked, 'forbidden.txt'))).isError);
+  assert.match(text(await put(child, 'delegated.txt')), /委派权限/);
+  const extra = {name:'临时禁访', paths:[join(workspace,'trusted.txt')], enabled:true};
+  config.denyZones.push(extra);
+  config.trustedZones = [{...trustedZones[0], enabled:false}];
+  const saved = await post(config);
+  assert.equal(saved.groupApi, 1);
+  for (const key of ['denyZones','zones','trustedZones']) assert.deepEqual(saved.value[key], config[key]);
+  assert.ok((await put(parent, 'disabled-trust.txt')).isError);
+  for (const who of [parent, child]) assert.ok((await get(who, 'trusted.txt')).isError);
+  extra.enabled = false;
+  config.zones[1].enabled = false;
+  assert.equal((await post(config)).ok, true);
+  assert.equal((await post({ ...config, revision:saved.revision })).ok, false);
+  for (const who of [parent, child]) {
+    assert.equal(text(await get(who, 'trusted.txt')).includes('ok'), true);
+    assert.ok(!(await put(who, 'disabled-limit.txt')).isError);
+  }
+  assert.equal((await post({action:'session', sessionId:parent.id, name:''})).ok, true);
+  const disk = JSON.parse(await readFile(join(root, 'sandbox-gate.json'), 'utf8'));
+  assert.deepEqual(disk.denyRegions, [blocked]);
+  assert.deepEqual(disk.trustedZones[0].paths, []);
+  assert.deepEqual(disk.zones[1].paths, []);
+  const recovered = (await post()).value;
+  for (const key of ['denyZones','zones','trustedZones']) assert.deepEqual(recovered[key], config[key]);
+  config.zones[1].enabled = true;
+  config.trustedZones = [];
+  assert.equal((await post({ ...config, trustedZones: [] })).ok, true);
+  assert.ok((await put(parent, 'untrusted.txt')).isError);
   config.zones = [];
   assert.equal((await post(config)).ok, true);
   const target = join(root, 'reviewed.txt');
@@ -281,4 +337,10 @@ test("门禁预设装卸、委派档位、权限投影和真实文件工具", { 
   await gate.dispose();
   assert.deepEqual(ctx.permissionPresets.catalog(), before);
   assert.equal(ctx.permissionPresets.current(existing.session), "read-only");
+  const reloaded = await ctx.plugin(await import('../lib/index.js'));
+  const recoveredRows = await history();
+  assert.ok(recoveredRows.some(row => row.humanOutcome === 'allowed-once' && row.result === '工具成功'));
+  assert.ok(recoveredRows.some(row => row.humanOutcome === 'rejected' && row.decision === '拒绝'));
+  assert.equal(JSON.stringify(recoveredRows).includes('只处理此次测试'), false);
+  await reloaded.dispose();
 });
